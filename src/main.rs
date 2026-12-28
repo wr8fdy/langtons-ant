@@ -2,7 +2,7 @@ mod sim;
 
 use std::{collections::HashMap, f32::consts::FRAC_PI_2};
 
-use bevy::{log::LogPlugin, prelude::*, winit::WinitWindows};
+use bevy::{ecs::system::NonSendMarker, log::LogPlugin, prelude::*, winit::WINIT_WINDOWS};
 use bevy_embedded_assets::EmbeddedAssetPlugin;
 use bevy_pancam::*;
 use clap::Parser;
@@ -91,13 +91,10 @@ enum AppState {
 }
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn((Camera2dBundle::default(), PanCam::default()));
+    commands.spawn((Camera2d, PanCam::default()));
 
     commands.spawn((
-        SpriteBundle {
-            texture: asset_server.load("embedded://ant.png"),
-            ..default()
-        },
+        Sprite::from_image(asset_server.load("embedded://ant.png")),
         Ant,
     ));
 }
@@ -121,21 +118,15 @@ fn step(
     }
 
     let tile = commands
-        .spawn(SpriteBundle {
-            sprite: Sprite {
-                color,
-                custom_size: Some(Vec2::splat(TILE_SIZE)),
-                ..default()
-            },
-            transform: Transform::from_translation(translation(painted.pos, -1.)),
-            ..default()
-        })
+        .spawn((
+            Sprite::from_color(color, Vec2::splat(TILE_SIZE)),
+            Transform::from_translation(translation(painted.pos, -1.)),
+        ))
         .id();
     tiles.0.insert(painted.pos, tile);
 }
 
-fn move_ant(world: Res<AntWorld>, mut ant: Query<&mut Transform, With<Ant>>) {
-    let mut transform = ant.single_mut();
+fn move_ant(world: Res<AntWorld>, mut transform: Single<&mut Transform, With<Ant>>) {
     // The sprite faces north.
     let quarter_turns = match world.0.ant_dir {
         Direction::North => 0.,
@@ -165,7 +156,8 @@ fn pause(
     }
 }
 
-fn set_window_icon(windows: NonSend<WinitWindows>) {
+/// `NonSendMarker` keeps this on the main thread, where `WINIT_WINDOWS` lives.
+fn set_window_icon(_main_thread: NonSendMarker) {
     let image = image::load_from_memory(include_bytes!("../assets/ant.png"))
         .expect("embedded icon is a valid image")
         .into_rgba8();
@@ -173,7 +165,9 @@ fn set_window_icon(windows: NonSend<WinitWindows>) {
     let icon = Icon::from_rgba(image.into_raw(), width, height)
         .expect("RGBA data matches the icon dimensions");
 
-    for window in windows.windows.values() {
-        window.set_window_icon(Some(icon.clone()));
-    }
+    WINIT_WINDOWS.with_borrow(|windows| {
+        for window in windows.windows.values() {
+            window.set_window_icon(Some(icon.clone()));
+        }
+    });
 }

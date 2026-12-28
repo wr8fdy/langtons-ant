@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = "0.14.0"
-bevy_embedded_assets = "0.11.0"
-bevy_pancam = "0.12.0"
+bevy = "0.20.1"
+bevy_embedded_assets = "0.17.0"
+bevy_pancam = "0.22.0"
 clap = { version = "4.5", features = ["derive"] }
 image = "0.25.2"
 winit = "0.30.4"
