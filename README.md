@@ -12,14 +12,18 @@ To get started with the project, you'll need to have Rust and Cargo installed on
 cargo run
 ```
 
-### Custom render rate (60 is default)
+While developing, use `cargo run --features dev` to link Bevy dynamically and get faster rebuilds.
+
+### Simulation speed in steps per second (60 is default, up to 10000)
 
 ```shell
-cargo run -- --rate 144
-cargo run -- -r 144
+cargo run -- --rate 1000
+cargo run -- -r 1000
 ```
 
 ### Pattern support
+
+A sequence of at least two `L` and `R` turns, one for each cell state.
 
 ```shell
 cargo run -- --pattern RRLLLRLLLRRR

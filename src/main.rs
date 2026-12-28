@@ -1,34 +1,30 @@
-use anyhow::{bail, Result};
-use bevy::{
-    log::LogPlugin,
-    prelude::*,
-    sprite::{MaterialMesh2dBundle, Mesh2dHandle},
-    winit::WinitWindows,
-};
+mod sim;
+
+use std::{collections::HashMap, f32::consts::FRAC_PI_2};
+
+use bevy::{log::LogPlugin, prelude::*, winit::WinitWindows};
 use bevy_embedded_assets::EmbeddedAssetPlugin;
 use bevy_pancam::*;
 use clap::Parser;
-use itertools::Itertools;
-use rand::prelude::*;
 use winit::window::Icon;
 
-const ANT_SPEED: f32 = 20.;
+use sim::{Direction, Pattern, Simulation};
+
 const TILE_SIZE: f32 = 20.;
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 struct AntApp {
-    /// Set custom render rate
-    #[arg(short, long, default_value_t = 60)]
-    rate: u8,
-    /// Pattern to use
+    /// Simulation speed, in steps per second
+    #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+    rate: u32,
+    /// Turns to make on each cell state, a sequence of L and R
     #[arg(short, long, default_value = "RL")]
-    pattern: String,
+    pattern: Pattern,
 }
 
-fn main() -> Result<()> {
+fn main() -> AppExit {
     let ant_app = AntApp::parse();
-    let pattern = Pattern::parse(ant_app.pattern)?;
 
     App::new()
         .add_plugins((
@@ -49,96 +45,43 @@ fn main() -> Result<()> {
         ))
         .init_state::<AppState>()
         .insert_resource(Time::<Fixed>::from_hz(ant_app.rate.into()))
-        .insert_resource(pattern)
+        .insert_resource(Palette::new(ant_app.pattern.states()))
+        .insert_resource(AntWorld(Simulation::new(ant_app.pattern)))
+        .init_resource::<Tiles>()
         .insert_resource(ClearColor(Color::WHITE))
         .add_systems(Startup, (set_window_icon, setup))
-        .add_systems(Update, pause)
-        .add_systems(
-            FixedUpdate,
-            run_rotation.run_if(in_state(AppState::Running)),
-        )
-        .run();
-
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum Turn {
-    Right,
-    Left,
+        .add_systems(Update, (pause, move_ant))
+        .add_systems(FixedUpdate, step.run_if(in_state(AppState::Running)))
+        .run()
 }
 
 #[derive(Resource)]
-struct Pattern {
-    colors: Vec<Color>,
-    turns: Vec<Turn>,
-}
+struct AntWorld(Simulation);
 
-impl Pattern {
-    fn parse_pattern(&mut self, pattern: String) {
-        let mut rng = rand::thread_rng();
+/// Tile entities by grid position, one for each visited cell.
+#[derive(Resource, Default)]
+struct Tiles(HashMap<IVec2, Entity>);
 
-        for p in pattern.to_lowercase().chars() {
-            let color = Color::srgb(rng.gen_range(0.1..0.8), rng.gen_range(0.1..0.8), 0.);
-            match p {
-                'r' => {
-                    self.colors.push(color);
-                    self.turns.push(Turn::Right);
-                }
-                'l' => {
-                    self.colors.push(color);
-                    self.turns.push(Turn::Left);
-                }
-                _ => (),
-            }
-        }
+/// Color of each cell state.
+#[derive(Resource)]
+struct Palette(Vec<Color>);
+
+impl Palette {
+    /// State 0 is white like the unvisited cells, the rest are evenly spaced hues.
+    fn new(states: usize) -> Self {
+        let hue_step = 360. / (states - 1) as f32;
+        let hues = (0..states - 1).map(|i| (210. + i as f32 * hue_step) % 360.);
+
+        Self(
+            std::iter::once(Color::WHITE)
+                .chain(hues.map(|hue| Color::hsl(hue, 0.7, 0.45)))
+                .collect(),
+        )
     }
-
-    fn parse(pattern: String) -> Result<Self> {
-        let mut s = Pattern {
-            colors: Vec::new(),
-            turns: Vec::new(),
-        };
-
-        s.parse_pattern(pattern);
-        if s.colors.len() < 2 {
-            bail!("incorrect pattern: should be at least 2 correct values (L, R)");
-        }
-
-        Ok(s)
-    }
-
-    fn first(&self) -> (Color, Turn) {
-        return (*self.colors.get(1).unwrap(), *self.turns.first().unwrap());
-    }
-
-    fn next(&self, current: Color) -> (Color, Turn) {
-        for ((color, next_color), turn) in self
-            .colors
-            .iter()
-            .circular_tuple_windows::<(&Color, &Color)>()
-            .zip(self.turns.iter())
-        {
-            if *color == current {
-                return (*next_color, *turn);
-            }
-        }
-        panic!("can't find macthing color")
-    }
-}
-
-enum Direction {
-    North,
-    South,
-    West,
-    East,
 }
 
 #[derive(Component)]
-struct Ant(Direction);
-
-#[derive(Component)]
-struct Tile;
+struct Ant;
 
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
 enum AppState {
@@ -148,88 +91,65 @@ enum AppState {
 }
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands
-        .spawn(Camera2dBundle::default())
-        .insert(PanCam::default());
+    commands.spawn((Camera2dBundle::default(), PanCam::default()));
 
     commands.spawn((
         SpriteBundle {
-            texture: asset_server.load("ant.png"),
+            texture: asset_server.load("embedded://ant.png"),
             ..default()
         },
-        Ant(Direction::North),
+        Ant,
     ));
 }
 
-fn run_rotation(
+/// Advance the simulation and update the one tile that changed.
+fn step(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    pattern: Res<Pattern>,
-    mut ant_query: Query<(&mut Ant, &mut Transform)>,
-    mut tile_query: Query<(&Transform, &mut Handle<ColorMaterial>), Without<Ant>>,
+    mut world: ResMut<AntWorld>,
+    mut tiles: ResMut<Tiles>,
+    palette: Res<Palette>,
+    mut sprites: Query<&mut Sprite>,
 ) {
-    let (mut ant, mut ant_transform) = ant_query.single_mut();
+    let painted = world.0.step();
+    let color = palette.0[painted.state];
 
-    let mut flip_color = false;
-    let mut next_turn = Turn::Left;
-
-    for (tile_transform, tile_color) in tile_query.iter_mut() {
-        if (tile_transform.translation.x, tile_transform.translation.y)
-            == (ant_transform.translation.x, ant_transform.translation.y)
-        {
-            flip_color = true;
-            let current_color = materials.get_mut(tile_color.id()).unwrap();
-            (current_color.color, next_turn) = pattern.next(current_color.color);
+    if let Some(&tile) = tiles.0.get(&painted.pos) {
+        if let Ok(mut sprite) = sprites.get_mut(tile) {
+            sprite.color = color;
         }
+        return;
     }
 
-    if !flip_color {
-        let (color, turn) = pattern.first();
-        next_turn = turn;
-
-        commands.spawn((
-            MaterialMesh2dBundle {
-                mesh: Mesh2dHandle(meshes.add(Rectangle::new(TILE_SIZE, TILE_SIZE))),
-                material: materials.add(color),
-                transform: Transform::from_xyz(
-                    ant_transform.translation.x,
-                    ant_transform.translation.y,
-                    -1.,
-                ),
+    let tile = commands
+        .spawn(SpriteBundle {
+            sprite: Sprite {
+                color,
+                custom_size: Some(Vec2::splat(TILE_SIZE)),
                 ..default()
             },
-            Tile,
-        ));
-    }
+            transform: Transform::from_translation(translation(painted.pos, -1.)),
+            ..default()
+        })
+        .id();
+    tiles.0.insert(painted.pos, tile);
+}
 
-    match next_turn {
-        Turn::Left => {
-            ant_transform.rotate_z(f32::to_radians(90.));
-            match ant.0 {
-                Direction::North => ant.0 = Direction::West,
-                Direction::South => ant.0 = Direction::East,
-                Direction::West => ant.0 = Direction::South,
-                Direction::East => ant.0 = Direction::North,
-            }
-        }
-        Turn::Right => {
-            ant_transform.rotate_z(f32::to_radians(-90.));
-            match ant.0 {
-                Direction::North => ant.0 = Direction::East,
-                Direction::South => ant.0 = Direction::West,
-                Direction::West => ant.0 = Direction::North,
-                Direction::East => ant.0 = Direction::South,
-            }
-        }
-    }
+fn move_ant(world: Res<AntWorld>, mut ant: Query<&mut Transform, With<Ant>>) {
+    let mut transform = ant.single_mut();
+    // The sprite faces north.
+    let quarter_turns = match world.0.ant_dir {
+        Direction::North => 0.,
+        Direction::West => 1.,
+        Direction::South => 2.,
+        Direction::East => 3.,
+    };
 
-    match ant.0 {
-        Direction::North => ant_transform.translation.y += ANT_SPEED,
-        Direction::South => ant_transform.translation.y -= ANT_SPEED,
-        Direction::West => ant_transform.translation.x -= ANT_SPEED,
-        Direction::East => ant_transform.translation.x += ANT_SPEED,
-    }
+    transform.translation = translation(world.0.ant_pos, 0.);
+    transform.rotation = Quat::from_rotation_z(quarter_turns * FRAC_PI_2);
+}
+
+fn translation(pos: IVec2, z: f32) -> Vec3 {
+    (pos.as_vec2() * TILE_SIZE).extend(z)
 }
 
 fn pause(
@@ -246,15 +166,12 @@ fn pause(
 }
 
 fn set_window_icon(windows: NonSend<WinitWindows>) {
-    let (icon_rgba, icon_width, icon_height) = {
-        let image = image::open("assets/ant.png")
-            .expect("Failed to open icon path")
-            .into_rgba8();
-        let (width, height) = image.dimensions();
-        let rgba = image.into_raw();
-        (rgba, width, height)
-    };
-    let icon = Icon::from_rgba(icon_rgba, icon_width, icon_height).unwrap();
+    let image = image::load_from_memory(include_bytes!("../assets/ant.png"))
+        .expect("embedded icon is a valid image")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    let icon = Icon::from_rgba(image.into_raw(), width, height)
+        .expect("RGBA data matches the icon dimensions");
 
     for window in windows.windows.values() {
         window.set_window_icon(Some(icon.clone()));
