@@ -48,7 +48,7 @@ opt-level = 3
 # Used by trunk, see index.html. Smaller downloads matter more than speed there.
 [profile.web]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
