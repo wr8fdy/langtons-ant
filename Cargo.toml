@@ -4,12 +4,17 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = "0.20.1"
+bevy = { version = "0.20.1", default-features = false, features = ["2d"] }
 bevy_embedded_assets = "0.17.0"
 bevy_pancam = "0.22.0"
 clap = { version = "4.5", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image = "0.25.2"
 winit = "0.30.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3", features = ["console", "Location", "Window"] }
 
 [features]
 # Faster incremental builds, but the binary only runs through cargo
@@ -20,3 +25,11 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Used by trunk, see index.html. Smaller downloads matter more than speed there.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 16
+strip = true

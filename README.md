@@ -30,6 +30,19 @@ cargo run -- --pattern RRLLLRLLLRRR
 cargo run -- -p RRLLLRLLLRRR
 ```
 
+### Running in a browser
+
+Needs the wasm target and [Trunk](https://trunkrs.dev):
+
+```shell
+rustup target add wasm32-unknown-unknown
+trunk serve --release --open
+```
+
+Options go in the URL: `http://localhost:8080/?rate=1000&pattern=RRLLLRLLLRRR`
+
+`trunk build --release` puts a static site in `dist/`.
+
 ### Controls
 
 Use `space` - pause/unpause iteration

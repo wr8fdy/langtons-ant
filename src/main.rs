@@ -2,11 +2,10 @@ mod sim;
 
 use std::{collections::HashMap, f32::consts::FRAC_PI_2};
 
-use bevy::{ecs::system::NonSendMarker, log::LogPlugin, prelude::*, winit::WINIT_WINDOWS};
+use bevy::{log::LogPlugin, prelude::*};
 use bevy_embedded_assets::EmbeddedAssetPlugin;
 use bevy_pancam::*;
 use clap::Parser;
-use winit::window::Icon;
 
 use sim::{Direction, Pattern, Simulation};
 
@@ -23,36 +22,70 @@ struct AntApp {
     pattern: Pattern,
 }
 
-fn main() -> AppExit {
-    let ant_app = AntApp::parse();
+impl AntApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load() -> Self {
+        Self::parse()
+    }
 
-    App::new()
-        .add_plugins((
-            DefaultPlugins
-                .set(LogPlugin {
-                    level: bevy::log::Level::WARN,
-                    ..Default::default()
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Langton's ant".to_owned(),
-                        ..Default::default()
-                    }),
+    /// There is no command line in a browser, so options come from the page URL:
+    /// `?rate=1000&pattern=RLR`. Unknown parameters are ignored, and bad values
+    /// fall back to the defaults.
+    #[cfg(target_arch = "wasm32")]
+    fn load() -> Self {
+        let query = web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .unwrap_or_default();
+        let options = query
+            .trim_start_matches('?')
+            .split('&')
+            .filter(|param| param.starts_with("rate=") || param.starts_with("pattern="))
+            .map(|param| format!("--{param}"));
+        let name = env!("CARGO_PKG_NAME").to_owned();
+
+        Self::try_parse_from(std::iter::once(name.clone()).chain(options)).unwrap_or_else(|err| {
+            web_sys::console::error_1(&err.to_string().into());
+            Self::parse_from([name])
+        })
+    }
+}
+
+fn main() -> AppExit {
+    let ant_app = AntApp::load();
+
+    let mut app = App::new();
+    app.add_plugins((
+        DefaultPlugins
+            .set(LogPlugin {
+                level: bevy::log::Level::WARN,
+                ..Default::default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Langton's ant".to_owned(),
+                    // Fill the page when running in a browser
+                    fit_canvas_to_parent: true,
                     ..Default::default()
                 }),
-            PanCamPlugin,
-            EmbeddedAssetPlugin::default(),
-        ))
-        .init_state::<AppState>()
-        .insert_resource(Time::<Fixed>::from_hz(ant_app.rate.into()))
-        .insert_resource(Palette::new(ant_app.pattern.states()))
-        .insert_resource(AntWorld(Simulation::new(ant_app.pattern)))
-        .init_resource::<Tiles>()
-        .insert_resource(ClearColor(Color::WHITE))
-        .add_systems(Startup, (set_window_icon, setup))
-        .add_systems(Update, (pause, move_ant))
-        .add_systems(FixedUpdate, step.run_if(in_state(AppState::Running)))
-        .run()
+                ..Default::default()
+            }),
+        PanCamPlugin,
+        EmbeddedAssetPlugin::default(),
+    ))
+    .init_state::<AppState>()
+    .insert_resource(Time::<Fixed>::from_hz(ant_app.rate.into()))
+    .insert_resource(Palette::new(ant_app.pattern.states()))
+    .insert_resource(AntWorld(Simulation::new(ant_app.pattern)))
+    .init_resource::<Tiles>()
+    .insert_resource(ClearColor(Color::WHITE))
+    .add_systems(Startup, setup)
+    .add_systems(Update, (pause, move_ant))
+    .add_systems(FixedUpdate, step.run_if(in_state(AppState::Running)));
+
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Startup, set_window_icon);
+
+    app.run()
 }
 
 #[derive(Resource)]
@@ -157,7 +190,11 @@ fn pause(
 }
 
 /// `NonSendMarker` keeps this on the main thread, where `WINIT_WINDOWS` lives.
-fn set_window_icon(_main_thread: NonSendMarker) {
+#[cfg(not(target_arch = "wasm32"))]
+fn set_window_icon(_main_thread: bevy::ecs::system::NonSendMarker) {
+    use bevy::winit::WINIT_WINDOWS;
+    use winit::window::Icon;
+
     let image = image::load_from_memory(include_bytes!("../assets/ant.png"))
         .expect("embedded icon is a valid image")
         .into_rgba8();
