@@ -4,7 +4,26 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["2d"] }
+# Only what the game uses, which keeps the browser download small
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std",
+    "async_executor",
+    "multi_threaded",
+    "bevy_asset",
+    "bevy_color",
+    "bevy_core_pipeline",
+    "bevy_log",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_state",
+    "bevy_window",
+    "bevy_winit",
+    "png",
+    "wayland",
+    "webgl2",
+    "x11",
+] }
 bevy_embedded_assets = "0.17.0"
 bevy_pancam = "0.22.0"
 clap = { version = "4.5", features = ["derive"] }
@@ -30,6 +49,6 @@ opt-level = 3
 [profile.web]
 inherits = "release"
 opt-level = "s"
-lto = "thin"
-codegen-units = 16
-strip = true
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

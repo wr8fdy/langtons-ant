@@ -1,52 +1,54 @@
-### Langton's Ant with Rust and Bevy
+# Langton's Ant with Rust and Bevy
 
-Welcome to the [Langton's Ant](https://en.wikipedia.org/wiki/Langton%27s_ant) implementation using Rust and [Bevy](https://bevyengine.org)! This project demonstrates Langton's Ant, a classic algorithmic system that exhibits complex emergent behavior from simple rules. The project leverages the Bevy game engine to visualize the ant's movement on a grid.
+**[Run it in your browser](https://wr8fdy.github.io/langtons-ant/)**
 
-## Getting Started
+[Langton's ant](https://en.wikipedia.org/wiki/Langton%27s_ant) walks on a grid of cells. On each step it turns left or right depending on the state of the cell it stands on, switches that cell to its next state, and moves forward one cell. With the classic two-state rule, it wanders chaotically for about 10,000 steps, then starts building an endless diagonal "highway".
 
-To get started with the project, you'll need to have Rust and Cargo installed on your machine. If you haven't installed Rust yet, you can get it from [the official Rust website](https://www.rust-lang.org/).
+This version is written in Rust with the [Bevy](https://bevyengine.org) game engine and runs on the desktop and in the browser.
 
-### Usage
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `Space` | Pause or resume |
+| Mouse drag, arrow keys or `WASD` | Move the camera |
+| Mouse wheel | Zoom |
+
+## Options
+
+| Option | Command line | URL | Default |
+| --- | --- | --- | --- |
+| Steps per second, from 1 to 10000 | `--rate`, `-r` | `rate` | `60` |
+| Turn for each cell state, at least two `L` or `R` | `--pattern`, `-p` | `pattern` | `RL` |
+
+Some patterns to try in the browser:
+
+- [`RL`](https://wr8fdy.github.io/langtons-ant/?rate=1000), the classic ant, sped up
+- [`RLR`](https://wr8fdy.github.io/langtons-ant/?rate=1000&pattern=RLR)
+- [`RRLLLRLLLRRR`](https://wr8fdy.github.io/langtons-ant/?rate=1000&pattern=RRLLLRLLLRRR)
+
+## Running locally
+
+You need [Rust](https://www.rust-lang.org/tools/install). On Linux, also install [Bevy's system dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 
 ```shell
-cargo run
+cargo run --release
+cargo run --release -- --rate 1000 --pattern RRLLLRLLLRRR
 ```
 
 While developing, use `cargo run --features dev` to link Bevy dynamically and get faster rebuilds.
 
-### Simulation speed in steps per second (60 is default, up to 10000)
+### In a browser
 
-```shell
-cargo run -- --rate 1000
-cargo run -- -r 1000
-```
-
-### Pattern support
-
-A sequence of at least two `L` and `R` turns, one for each cell state.
-
-```shell
-cargo run -- --pattern RRLLLRLLLRRR
-cargo run -- -p RRLLLRLLLRRR
-```
-
-### Running in a browser
-
-Needs the wasm target and [Trunk](https://trunkrs.dev):
+You need the wasm target and [Trunk](https://trunkrs.dev):
 
 ```shell
 rustup target add wasm32-unknown-unknown
 trunk serve --release --open
 ```
 
-Options go in the URL: `http://localhost:8080/?rate=1000&pattern=RRLLLRLLLRRR`
-
-`trunk build --release` puts a static site in `dist/`.
-
-### Controls
-
-Use `space` - pause/unpause iteration
+Every push to `main` is deployed to GitHub Pages by [this workflow](.github/workflows/pages.yml).
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+MIT, see [LICENSE](LICENSE).
